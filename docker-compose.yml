@@ -1,0 +1,56 @@
+services:
+  web:
+    build: .
+    container_name: table-extraction-api
+    restart: unless-stopped
+    ports:
+      - "8443:5443"  # Add HTTPS port
+    volumes:
+      - upload_data:/tmp/uploads
+#       - ./ssl:/etc/ssl/private  # Mount certificates
+    environment:
+      - FLASK_ENV=production
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+    depends_on:
+      - redis
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: '0.5'
+  
+  worker:
+    build: .
+    command: celery -A main.celery worker --loglevel=info -n pdf-worker@%h --concurrency=2 --max-tasks-per-child=1
+    restart: unless-stopped
+    volumes:
+      - upload_data:/tmp/uploads
+    environment:
+      - FLASK_ENV=production
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+    depends_on:
+      - redis
+    deploy:
+      resources:
+        limits:
+          memory: 17G
+          cpus: '3.0'
+      replicas: 1
+
+  redis:
+    image: redis:6-alpine
+    container_name: table-extraction-redis
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: '0.5'
+
+volumes:
+  upload_data:
+  redis_data:
