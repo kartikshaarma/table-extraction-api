@@ -22,7 +22,7 @@ def make_celery(app):
     celery = Celery(app.import_name, broker=broker, backend=backend)
     
     celery.conf.update(
-        task_time_limit=1800, task_soft_time_limit=1500,
+        task_time_limit=10000, task_soft_time_limit=10000,
         worker_concurrency=1, task_acks_late=True, worker_prefetch_multiplier=1
     )
     
@@ -71,7 +71,12 @@ def extract_tables():
         return jsonify({"state": "ERROR", "message": f"Unsupported file format. Allowed formats: {', '.join(ALLOWED_EXTENSIONS)}"}), 400
     
     company_name = request.form.get('company_name')
-    logger.info(f"Company name: {company_name}")
+    # NEW: document_type param (estimate|bill) - default to estimate for backward compatibility
+    document_type = request.form.get('document_type', 'estimate').strip().lower()
+    if document_type not in ('estimate', 'bill'):
+        return jsonify({"state": "ERROR", "message": "Invalid document_type. Allowed: estimate, bill"}), 400
+
+    logger.info(f"Company name: {company_name}, document_type: {document_type}")
 
     job_id = str(uuid.uuid4())
     job_dir = os.path.join(app.config['UPLOAD_FOLDER'], job_id)
@@ -84,9 +89,10 @@ def extract_tables():
     file_extension = filename.rsplit('.', 1)[1].lower()
     
     if file_extension in ['xlsx', 'xls']:
-        task = process_file.apply_async(args=[job_id, file_path, 'excel', None], task_id=job_id)
+        task = process_file.apply_async(args=[job_id, file_path, 'excel', None, None], task_id=job_id)
     elif file_extension == 'pdf':
-        task = process_file.apply_async(args=[job_id, file_path, 'pdf', company_name], task_id=job_id)
+        # Pass document_type to the task
+        task = process_file.apply_async(args=[job_id, file_path, 'pdf', company_name, document_type], task_id=job_id)
     
     job_url = url_for('get_job_status', job_id=job_id, _external=True)
     
@@ -111,9 +117,9 @@ def get_job_status(job_id):
 
 
 @celery.task(bind=True, name='process_file')
-def process_file(self, job_id, file_path, file_type, company_name):
+def process_file(self, job_id, file_path, file_type, company_name, document_type):
     try:
-        logger.info(f"Processing {file_type} file for company '{company_name}': {file_path}")
+        logger.info(f"Processing {file_type} file for company '{company_name}' (type={document_type}): {file_path}")
         
         if file_type == 'excel':
             result = excel_converter.excel_to_json_format(file_path)
@@ -123,6 +129,7 @@ def process_file(self, job_id, file_path, file_type, company_name):
                 raise ValueError("Company name is required for PDF processing")
 
             # --- ROUTING LOGIC: Use Camelot for Maruti, Marker for others ---
+            # For maruti we keep existing Camelot behaviour for both estimate and bill (adjust later if needed)
             if company_name.lower() == 'maruti authorised dealer':
                 logger.info("Maruti company detected. Using Camelot processor.")
                 result = camelot_maruti_processor.run(file_path)
@@ -133,10 +140,11 @@ def process_file(self, job_id, file_path, file_type, company_name):
                 marker_output_dir = os.path.join(job_dir, "marker_output")
                 os.makedirs(marker_output_dir, exist_ok=True)
                 
+                # Execute marker as before
                 command = ["marker_single", file_path, "--output_dir", marker_output_dir, "--output_format", "json"]
                 logger.info(f"Running command: {' '.join(command)}")
                 
-                process = subprocess.run(command, capture_output=True, text=True, check=True, timeout=1800)
+                process = subprocess.run(command, capture_output=True, text=True, check=True, timeout=10000)
 
                 logger.info(f"Command stdout: {process.stdout}")
                 if process.stderr: logger.error(f"Command stderr: {process.stderr}")
@@ -156,7 +164,8 @@ def process_file(self, job_id, file_path, file_type, company_name):
                         marker_json_content = json.load(f)
                     result = { "state": "SUCCESS", "result": marker_json_content }
                 else:
-                    result = marker_converter.main(marker_output_path, company_name)
+                    # PASS document_type to marker_converter
+                    result = marker_converter.main(marker_output_path, company_name, document_type)
         else:
             raise ValueError(f"Unsupported file type: {file_type}")
         
@@ -172,7 +181,7 @@ def process_file(self, job_id, file_path, file_type, company_name):
 
 def cleanup_job_files(job_id):
     job_dir = os.path.join(app.config['UPLOAD_FOLDER'], job_id)
-    if os.path.exists(job_dir):
+    if os.path.exists(job_dir):                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       
         import shutil
         shutil.rmtree(job_dir, ignore_errors=True)
 

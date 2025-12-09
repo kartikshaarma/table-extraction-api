@@ -9,3 +9,4 @@ marker-pdf==1.7.0
 celery
 redis
 flask-cors
+camelot-py==0.10.1
