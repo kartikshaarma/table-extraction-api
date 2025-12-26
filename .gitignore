@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.venv/
+venv/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs & temp
+*.log
+tmp/
+uploads/
+outputs/
+
+# Secrets / certs
+ssl/*.pem
+ssl/*.key
+.env
+
+# Editor
+.vscode/
